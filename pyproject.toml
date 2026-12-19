@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "football-vision-analytics"
+version = "0.1.0"
+description = "Computer vision tools for football video analytics"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = ["numpy==2.2.6", "torch==2.6.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

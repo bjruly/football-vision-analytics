@@ -1,0 +1,5 @@
+source_id,name,kind,pitch_types,license,commercial_ok,attribution_required,rights_verified,url_or_origin,notes
+soccernet_tracking_sample,SoccerNet Tracking (tham chiếu công khai),public,11v11,MIT / Research Terms (cần kiểm tra từng gói),unknown,true,false,https://www.soccer-net.org/,Kiểm tra điều khoản sử dụng trước khi tải hoặc dùng ngoài mục đích nghiên cứu
+roboflow_football_public,Public Football Players Detection (tham chiếu),public,11v11,CC BY 4.0 / tùy dataset,unknown,true,false,https://universe.roboflow.com/,Chỉ dùng bộ có giấy phép rõ ràng và kiểm tra trùng lặp nhãn
+self_5v5_amateur,Video tự quay sân 5 người,self_recorded,5v5,Internal / Self-owned,true,false,false,local_camera,Cần xác nhận sự đồng ý của người tham gia trước khi lưu trữ và sử dụng
+self_7v7_amateur,Video tự quay sân 7 người,self_recorded,7v7,Internal / Self-owned,true,false,false,local_camera,Cần xác nhận sự đồng ý của người tham gia trước khi lưu trữ và sử dụng
