@@ -13,5 +13,5 @@ Manifest lưu dưới dạng CSV (hoặc JSONL), mỗi dòng đại diện cho *
 | `match_id` | `str` | Mã trận đấu gốc. Mọi clip/frame cùng `match_id` **phải** nằm cùng một `split`. |
 | `source_video_id` | `str` | Mã video gốc. Dùng dự phòng khi chưa xác định được `match_id` và kiểm tra giao nhau bổ sung. |
 | `pitch_type` | `str` | Loại sân: `5v5`, `7v7`, hoặc `11v11`. |
-| `split` | `str` | Tập dữ liệu: `train`, `val`, `test`, hoặc `unassigned` (trước khi chia). |
+| `split` | `str` | Tập dữ liệu: `train`, `val`, `test`, hoặc `unassigned` (chỉ dùng trước khi chia tập). Không được để cùng một `match_id` hoặc `source_video_id` vừa mang `unassigned` vừa mang `train`/`val`/`test`. Sau khi chạy chia tập, không còn dòng nào mang `unassigned`. |
 | `label_version` | `str` | Phiên bản quy chuẩn gán nhãn (ví dụ: `v1`). |
