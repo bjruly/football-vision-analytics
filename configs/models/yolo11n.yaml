@@ -1,0 +1,11 @@
+# Cấu hình detector YOLO11n cho Football Vision Analytics.
+# Chỉ cấu hình YOLO11n trong giai đoạn đầu; chưa tạo cấu hình YOLO11s.
+model_name: YOLO11n
+architecture: yolo11n
+task: detect
+nc: 4
+names:
+  0: player
+  1: goalkeeper
+  2: referee
+  3: ball
