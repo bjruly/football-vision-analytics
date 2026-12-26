@@ -71,6 +71,14 @@ nvidia-smi
 .\.venv\Scripts\python.exe -m football_vision.data --manifest data\manifest.csv --data-root data --sources datasets\metadata\sources.csv
 ```
 
+### Kiểm tra điều kiện chạy phát hiện (Phase 3)
+
+```bat
+.\.venv\Scripts\python.exe -m football_vision.detection --config configs\experiments\yolo11n_baseline.yaml --sources datasets\metadata\sources.csv
+```
+
+Hiện tại chưa cài `ultralytics`, chưa đo baseline và chưa fine-tune. Chỉ xem xét `YOLO11s` sau khi đã đo VRAM đỉnh và tốc độ của `YOLO11n` trên tập validation.
+
 `--expected-cuda` đối chiếu `torch.version.cuda` của gói đã cài.
 `--require-cuda` yêu cầu GPU hoạt động. Mã 0 là đạt, mã 1 là lỗi kiểm tra.
 `cuda:0 tensor OK` xác nhận tổng bình phương 2 và 3 bằng 13 trên GPU đầu tiên.
