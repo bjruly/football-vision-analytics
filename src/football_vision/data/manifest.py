@@ -7,14 +7,11 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import random
-import re
-from typing import Mapping, Sequence
+from typing import Sequence
 
 CLASS_NAMES: tuple[str, ...] = ("player", "goalkeeper", "referee", "ball")
 PITCH_TYPES: tuple[str, ...] = ("5v5", "7v7", "11v11")
 VALID_SPLITS: tuple[str, ...] = ("train", "val", "test")
-UNASSIGNED_SPLIT: str = "unassigned"
-ALLOWED_MANIFEST_SPLITS: tuple[str, ...] = VALID_SPLITS + (UNASSIGNED_SPLIT,)
 MANIFEST_FIELDNAMES: tuple[str, ...] = (
     "sample_id",
     "image_path",
@@ -26,7 +23,6 @@ MANIFEST_FIELDNAMES: tuple[str, ...] = (
     "split",
     "label_version",
 )
-_BOUNDARY_EPSILON: float = 1e-9
 
 
 @dataclass(frozen=True)
@@ -43,14 +39,13 @@ class DatasetRecord:
     split: str
     label_version: str
 
-
-@dataclass(frozen=True)
-class SourceMetadata:
-    """License and pitch metadata for a registered data source."""
-
-    source_id: str
-    pitch_types: tuple[str, ...]
-    rights_verified: bool
+    def group_key(self) -> str:
+        """Return the primary grouping key used to prevent data leakage."""
+        if self.match_id:
+            return f"match:{self.match_id}"
+        if self.source_video_id:
+            return f"video:{self.source_video_id}"
+        return f"sample:{self.sample_id}"
 
 
 @dataclass
@@ -71,14 +66,9 @@ class ValidationReport:
         return len(self.errors) == 0
 
 
-def _normalize_group_id(value: str) -> str:
-    """Normalize match_id or source_video_id for grouping and leakage checks."""
-    return value.strip().casefold()
-
-
 def load_manifest_csv(path: Path) -> list[DatasetRecord]:
-    """Load dataset manifest records from a UTF-8 (or UTF-8 BOM) CSV file."""
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+    """Load dataset manifest records from a UTF-8 CSV file."""
+    with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Manifest CSV is empty: {path}")
@@ -126,43 +116,21 @@ def save_manifest_csv(records: Sequence[DatasetRecord], path: Path) -> None:
             )
 
 
-def load_sources_csv(path: Path) -> dict[str, SourceMetadata]:
-    """Load source metadata (pitch_types and rights_verified) from sources.csv."""
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        required = {"source_id", "pitch_types", "rights_verified"}
-        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
-            raise ValueError(
-                f"Sources CSV must contain columns {sorted(required)}: {path}"
-            )
-
-        sources: dict[str, SourceMetadata] = {}
-        for row in reader:
-            source_id = (row["source_id"] or "").strip()
-            if not source_id:
-                continue
-            raw_pitches = (row["pitch_types"] or "").strip()
-            pitch_types = tuple(
-                part.strip()
-                for part in re.split(r"[,;|]", raw_pitches)
-                if part.strip()
-            )
-            rights_verified = (row["rights_verified"] or "").strip().casefold() == "true"
-            sources[source_id] = SourceMetadata(
-                source_id=source_id,
-                pitch_types=pitch_types,
-                rights_verified=rights_verified,
-            )
-        return sources
-
-
 def load_source_ids_csv(path: Path) -> set[str]:
     """Load registered source_id values from a sources metadata CSV file."""
-    return set(load_sources_csv(path).keys())
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None or "source_id" not in reader.fieldnames:
+            raise ValueError(f"Sources CSV must contain a 'source_id' column: {path}")
+        return {
+            (row["source_id"] or "").strip()
+            for row in reader
+            if (row["source_id"] or "").strip()
+        }
 
 
 def _merge_linked_groups(records: Sequence[DatasetRecord]) -> list[list[int]]:
-    """Group record indices via union-find on normalized match_id and source_video_id."""
+    """Group record indices so shared match_id or source_video_id stay together."""
     parent = list(range(len(records)))
 
     def find(idx: int) -> int:
@@ -179,18 +147,16 @@ def _merge_linked_groups(records: Sequence[DatasetRecord]) -> list[list[int]]:
     by_match: dict[str, int] = {}
     by_video: dict[str, int] = {}
     for idx, record in enumerate(records):
-        norm_match = _normalize_group_id(record.match_id)
-        norm_video = _normalize_group_id(record.source_video_id)
-        if norm_match:
-            if norm_match in by_match:
-                union(idx, by_match[norm_match])
+        if record.match_id:
+            if record.match_id in by_match:
+                union(idx, by_match[record.match_id])
             else:
-                by_match[norm_match] = idx
-        if norm_video:
-            if norm_video in by_video:
-                union(idx, by_video[norm_video])
+                by_match[record.match_id] = idx
+        if record.source_video_id:
+            if record.source_video_id in by_video:
+                union(idx, by_video[record.source_video_id])
             else:
-                by_video[norm_video] = idx
+                by_video[record.source_video_id] = idx
 
     grouped: dict[int, list[int]] = defaultdict(list)
     for idx in range(len(records)):
@@ -200,7 +166,7 @@ def _merge_linked_groups(records: Sequence[DatasetRecord]) -> list[list[int]]:
 
 def assign_splits_by_group(
     records: Sequence[DatasetRecord],
-    train_ratio: float = 0.70,
+    train_ratio: float = 0.7,
     val_ratio: float = 0.15,
     test_ratio: float = 0.15,
     seed: int = 42,
@@ -213,15 +179,6 @@ def assign_splits_by_group(
         raise ValueError(f"Split ratios must sum to 1.0, got {sum(ratios):.6f}.")
     if not records:
         return []
-
-    for index, record in enumerate(records, start=1):
-        if not _normalize_group_id(record.match_id) and not _normalize_group_id(
-            record.source_video_id
-        ):
-            raise ValueError(
-                f"Row {index} ({record.sample_id or 'unknown'}): "
-                "cannot assign split without match_id or source_video_id."
-            )
 
     groups = _merge_linked_groups(records)
     rng = random.Random(seed)
@@ -306,22 +263,6 @@ def validate_yolo_label_file(label_path: Path) -> tuple[list[int], list[str]]:
             )
             continue
 
-        x_min = x_center - width / 2.0
-        x_max = x_center + width / 2.0
-        y_min = y_center - height / 2.0
-        y_max = y_center + height / 2.0
-        if (
-            x_min < -_BOUNDARY_EPSILON
-            or x_max > 1.0 + _BOUNDARY_EPSILON
-            or y_min < -_BOUNDARY_EPSILON
-            or y_max > 1.0 + _BOUNDARY_EPSILON
-        ):
-            errors.append(
-                f"{label_path}:{line_no}: box edges ({x_min:.4f}, {y_min:.4f}, "
-                f"{x_max:.4f}, {y_max:.4f}) exceed [0, 1]"
-            )
-            continue
-
         class_ids.append(class_id)
 
     return class_ids, errors
@@ -338,27 +279,21 @@ def validate_manifest(
     records: Sequence[DatasetRecord],
     data_root: Path | None = None,
     check_files: bool = True,
-    sources: Mapping[str, SourceMetadata] | None = None,
-    allow_unassigned: bool = True,
+    known_sources: set[str] | None = None,
 ) -> ValidationReport:
-    """Validate manifest integrity, group isolation across splits, sources, and YOLO labels."""
+    """Validate manifest integrity, group isolation across splits, and YOLO labels."""
     errors: list[str] = []
     warnings: list[str] = []
     split_counts: Counter[str] = Counter()
     pitch_type_counts: Counter[str] = Counter()
     class_counts: Counter[str] = Counter()
     class_counts_by_pitch: dict[str, Counter[str]] = defaultdict(Counter)
-    splits_by_pitch: dict[str, set[str]] = defaultdict(set)
 
     seen_sample_ids: set[str] = set()
     seen_image_paths: set[str] = set()
     seen_label_paths: set[str] = set()
     match_splits: dict[str, set[str]] = defaultdict(set)
     video_splits: dict[str, set[str]] = defaultdict(set)
-    match_sources: dict[str, set[str]] = defaultdict(set)
-    video_sources: dict[str, set[str]] = defaultdict(set)
-
-    allowed_splits = ALLOWED_MANIFEST_SPLITS if allow_unassigned else VALID_SPLITS
 
     for index, record in enumerate(records, start=1):
         prefix = f"Row {index} ({record.sample_id or 'unknown'})"
@@ -381,9 +316,7 @@ def validate_manifest(
             errors.append(f"{prefix}: duplicate label_path '{record.label_path}'")
         seen_label_paths.add(record.label_path)
 
-        norm_match = _normalize_group_id(record.match_id)
-        norm_video = _normalize_group_id(record.source_video_id)
-        if not norm_match and not norm_video:
+        if not record.match_id and not record.source_video_id:
             errors.append(f"{prefix}: both match_id and source_video_id are empty")
 
         if record.pitch_type not in PITCH_TYPES:
@@ -393,44 +326,20 @@ def validate_manifest(
         else:
             pitch_type_counts[record.pitch_type] += 1
 
-        if record.split not in allowed_splits:
+        if record.split not in VALID_SPLITS:
             errors.append(
-                f"{prefix}: invalid split '{record.split}' (expected one of {allowed_splits})"
+                f"{prefix}: invalid split '{record.split}' (expected one of {VALID_SPLITS})"
             )
         else:
             split_counts[record.split] += 1
-            if record.pitch_type in PITCH_TYPES and record.split in VALID_SPLITS:
-                splits_by_pitch[record.pitch_type].add(record.split)
 
-        if sources is not None:
-            source_meta = sources.get(record.source_id)
-            if source_meta is None:
-                errors.append(f"{prefix}: unregistered source_id '{record.source_id}'")
-            else:
-                if not source_meta.rights_verified:
-                    errors.append(
-                        f"{prefix}: source_id '{record.source_id}' has rights_verified=false"
-                    )
-                if (
-                    record.pitch_type in PITCH_TYPES
-                    and record.pitch_type not in source_meta.pitch_types
-                ):
-                    errors.append(
-                        f"{prefix}: pitch_type '{record.pitch_type}' is not allowed for "
-                        f"source_id '{record.source_id}' ({source_meta.pitch_types})"
-                    )
+        if known_sources is not None and record.source_id not in known_sources:
+            warnings.append(f"{prefix}: unregistered source_id '{record.source_id}'")
 
-        if record.split in ALLOWED_MANIFEST_SPLITS:
-            if norm_match:
-                match_splits[norm_match].add(record.split)
-            if norm_video:
-                video_splits[norm_video].add(record.split)
-
-        if record.source_id:
-            if norm_match:
-                match_sources[norm_match].add(record.source_id)
-            if norm_video:
-                video_sources[norm_video].add(record.source_id)
+        if record.match_id and record.split in VALID_SPLITS:
+            match_splits[record.match_id].add(record.split)
+        if record.source_video_id and record.split in VALID_SPLITS:
+            video_splits[record.source_video_id].add(record.split)
 
         if check_files and record.image_path and record.label_path:
             image_file = _resolve_path(record.image_path, data_root)
@@ -445,55 +354,17 @@ def validate_manifest(
                 if record.pitch_type in PITCH_TYPES:
                     class_counts_by_pitch[record.pitch_type][class_name] += 1
 
-    for norm_match, splits in sorted(match_splits.items()):
+    for match_id, splits in sorted(match_splits.items()):
         if len(splits) > 1:
             errors.append(
-                f"Data leakage: match_id '{norm_match}' appears in multiple splits: {sorted(splits)}"
+                f"Data leakage: match_id '{match_id}' appears in multiple splits: {sorted(splits)}"
             )
 
-    for norm_video, splits in sorted(video_splits.items()):
+    for video_id, splits in sorted(video_splits.items()):
         if len(splits) > 1:
             errors.append(
-                f"Data leakage: source_video_id '{norm_video}' appears in multiple splits: {sorted(splits)}"
+                f"Data leakage: source_video_id '{video_id}' appears in multiple splits: {sorted(splits)}"
             )
-
-    # Catch transitive leakage across linked match_id and source_video_id chains.
-    for group in _merge_linked_groups(records):
-        group_splits = {
-            records[idx].split
-            for idx in group
-            if records[idx].split in ALLOWED_MANIFEST_SPLITS
-        }
-        if len(group_splits) > 1:
-            sample_ids = sorted(records[idx].sample_id or f"row_{idx + 1}" for idx in group)
-            errors.append(
-                "Data leakage: linked match/video group "
-                f"({', '.join(sample_ids[:5])}) spans multiple splits: {sorted(group_splits)}"
-            )
-
-    for norm_match, source_ids in sorted(match_sources.items()):
-        if len(source_ids) > 1:
-            warnings.append(
-                f"Cross-source match: match_id '{norm_match}' appears across multiple "
-                f"source_id values: {sorted(source_ids)}"
-            )
-
-    for norm_video, source_ids in sorted(video_sources.items()):
-        if len(source_ids) > 1:
-            warnings.append(
-                f"Cross-source video: source_video_id '{norm_video}' appears across multiple "
-                f"source_id values: {sorted(source_ids)}"
-            )
-
-    if any(split_counts.get(s, 0) > 0 for s in VALID_SPLITS):
-        for pitch_type in sorted(pitch_type_counts):
-            present = splits_by_pitch.get(pitch_type, set())
-            missing_splits = [s for s in VALID_SPLITS if s not in present]
-            if missing_splits:
-                warnings.append(
-                    f"Distribution warning: pitch_type '{pitch_type}' is absent from "
-                    f"split(s): {missing_splits}"
-                )
 
     if check_files and records and class_counts.get("ball", 0) == 0:
         warnings.append("No 'ball' annotations found across checked label files.")

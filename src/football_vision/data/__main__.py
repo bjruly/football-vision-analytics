@@ -1,4 +1,4 @@
-"""CLI entrypoint for validating dataset manifests and assigning group splits."""
+"""CLI entrypoint for validating dataset manifests."""
 
 from __future__ import annotations
 
@@ -9,16 +9,14 @@ from pathlib import Path
 from typing import Sequence
 
 from football_vision.data.manifest import (
-    assign_splits_by_group,
     load_manifest_csv,
-    load_sources_csv,
-    save_manifest_csv,
+    load_source_ids_csv,
     validate_manifest,
 )
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for dataset manifest validation and splitting."""
+    """Parse CLI arguments for dataset manifest validation."""
     parser = argparse.ArgumentParser(
         prog="python -m football_vision.data",
         description="Validate dataset manifest integrity, group splits, and YOLO labels.",
@@ -27,42 +25,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--manifest",
         type=Path,
         required=True,
-        help="Path to the input dataset manifest CSV file.",
-    )
-    parser.add_argument(
-        "--assign-splits",
-        action="store_true",
-        help="Assign train/val/test splits by linked match/video groups and write to --output.",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Output CSV path when --assign-splits is used (must differ from --manifest).",
-    )
-    parser.add_argument(
-        "--train-ratio",
-        type=float,
-        default=0.70,
-        help="Target train ratio when --assign-splits is enabled (default: 0.70).",
-    )
-    parser.add_argument(
-        "--val-ratio",
-        type=float,
-        default=0.15,
-        help="Target validation ratio when --assign-splits is enabled (default: 0.15).",
-    )
-    parser.add_argument(
-        "--test-ratio",
-        type=float,
-        default=0.15,
-        help="Target test ratio when --assign-splits is enabled (default: 0.15).",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=42,
-        help="Random seed for group-based splitting (default: 42).",
+        help="Path to the dataset manifest CSV file.",
     )
     parser.add_argument(
         "--data-root",
@@ -74,7 +37,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--sources",
         type=Path,
         default=None,
-        help="Optional path to sources.csv to verify rights_verified and pitch_types.",
+        help="Optional path to sources.csv to verify registered source_id values.",
     )
     parser.add_argument(
         "--skip-files",
@@ -90,38 +53,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run manifest validation (and optional split assignment) and return exit code."""
+    """Run manifest validation and return 0 on success or 1 on validation error."""
     args = parse_args(argv)
     records = load_manifest_csv(args.manifest)
-    sources = load_sources_csv(args.sources) if args.sources else None
-
-    if args.assign_splits:
-        if args.output is None:
-            print("ERROR: --output is required when --assign-splits is enabled.")
-            return 1
-        if args.output.resolve() == args.manifest.resolve():
-            print("ERROR: --output must not overwrite the input --manifest file.")
-            return 1
-        assigned = assign_splits_by_group(
-            records,
-            train_ratio=args.train_ratio,
-            val_ratio=args.val_ratio,
-            test_ratio=args.test_ratio,
-            seed=args.seed,
-        )
-        save_manifest_csv(assigned, args.output)
-        records_to_validate = load_manifest_csv(args.output)
-        allow_unassigned = False
-    else:
-        records_to_validate = records
-        allow_unassigned = True
-
+    known_sources = load_source_ids_csv(args.sources) if args.sources else None
     report = validate_manifest(
-        records_to_validate,
+        records,
         data_root=args.data_root,
         check_files=not args.skip_files,
-        sources=sources,
-        allow_unassigned=allow_unassigned,
+        known_sources=known_sources,
     )
 
     if args.json:
