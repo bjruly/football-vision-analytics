@@ -1,0 +1,32 @@
+# Cấu hình thí nghiệm baseline cho YOLO11n (Phase 3 - chưa điền kết quả thí nghiệm).
+experiment_name: yolo11n_baseline
+model_name: YOLO11n
+model_config: configs/models/yolo11n.yaml
+manifest_path: data/manifest_splits.csv
+sources_path: datasets/metadata/sources.csv
+
+seed: 42
+imgsz: 640
+batch: 16
+
+# Chỉ dùng tập validation để chọn cấu hình; tập test chỉ dùng cho đánh giá cuối.
+selection_split: val
+final_evaluation_split: test
+
+metrics:
+  primary:
+    - mAP50-95
+    - recall
+  per_class:
+    - player
+    - goalkeeper
+    - referee
+    - ball
+  priority_class: ball
+  group_by_pitch_type:
+    - 5v5
+    - 7v7
+    - 11v11
+
+# Chưa có kết quả thực nghiệm (chưa đo baseline, chưa fine-tune).
+results: null
